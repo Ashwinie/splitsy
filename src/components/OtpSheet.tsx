@@ -12,7 +12,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import OtpInput, { OTP_LENGTH } from './OtpInput';
 import PrimaryButton from './PrimaryButton';
 import { colors, radius, spacing } from '../theme';
-import { PhoneNumber } from '../domain/auth';
 
 interface OtpSheetProps {
   visible: boolean;
