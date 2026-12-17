@@ -1,5 +1,19 @@
+import type { Email, ProfileName } from './auth';
+
 export type ISODate = `${number}-${number}-${number}`;
-export type PartnerId = 'A' | 'B';
+/** A person is identified by the email they sign in with. */
+export type PersonId = Email;
+
+/** The two people sharing expenses, seen from the signed-in user's side. */
+export interface Couple {
+  readonly me: PersonId;
+  readonly partner: PersonId;
+  /** The profile name assigned to each email we know one for. */
+  readonly names: ReadonlyMap<PersonId, ProfileName>;
+}
+
+/** Stands in for the partner until pairing exists. `.invalid` can never be a real address. */
+export const PENDING_PARTNER = 'partner@pending.invalid' as PersonId;
 export type Paise = number & { readonly __brand: 'Paise' };
 
 export const toPaise = (n: number): Paise => {
@@ -16,10 +30,12 @@ export type SplitRule =
 
 export interface ExpenseBase {
   readonly id: number;
-  readonly paidBy: PartnerId;
+  readonly paidBy: PersonId;
   readonly amountSpent: Paise;
   readonly category: string;
   readonly notes: string;
+  /** Shared expenses are always visible; personal ones only when this is true. */
+  readonly visibleToPartner: boolean;
   readonly createdAt: ISODate;
 }
 
@@ -34,8 +50,17 @@ export interface SharedExpense extends ExpenseBase {
 
 export type Expense = PersonalExpense | SharedExpense;
 
-export const visibleTo = (viewer: PartnerId, all: readonly Expense[]) =>
-  all.filter(e => e.scope === 'shared' || e.paidBy === viewer);
+export const visibleTo = (viewer: PersonId, all: readonly Expense[]) =>
+  all.filter(
+    e => e.scope === 'shared' || e.visibleToPartner || e.paidBy === viewer,
+  );
+
+/** "2026-12", used to group expenses by month. */
+export type MonthKey = `${number}-${number}`;
+
+export function monthKey(date: ISODate): MonthKey {
+  return date.slice(0, 7) as MonthKey; // ISODate is YYYY-MM-DD, so this is safe
+}
 
 export function payerShare(e: SharedExpense): Paise {
   switch (e.split.kind) {
@@ -52,18 +77,45 @@ export function payerShare(e: SharedExpense): Paise {
   }
 }
 
+/** Money handed over to clear a balance. Shares one id sequence with expenses. */
+export interface Payment {
+  readonly id: number;
+  readonly from: PersonId;
+  readonly to: PersonId;
+  readonly amount: Paise;
+  readonly createdAt: ISODate;
+}
+
 export type Settlement =
   | { kind: 'settled' }
-  | { kind: 'owes'; from: PartnerId; to: PartnerId; amount: Paise };
+  | { kind: 'owes'; from: PersonId; to: PersonId; amount: Paise };
 
-export function settle(expenses: readonly SharedExpense[]): Settlement {
-  let netAOwed = 0; // > 0: B owes A, < 0: A owes B
+export function settle(
+  couple: Couple,
+  expenses: readonly SharedExpense[],
+  payments: readonly Payment[] = [],
+): Settlement {
+  let owedToMe = 0; // > 0: the partner owes me, < 0: I owe the partner
   for (const e of expenses) {
     const otherShare = e.amountSpent - payerShare(e);
-    netAOwed += e.paidBy === 'A' ? otherShare : -otherShare;
+    owedToMe += e.paidBy === couple.me ? otherShare : -otherShare;
   }
-  if (netAOwed === 0) return { kind: 'settled' };
-  return netAOwed > 0
-    ? { kind: 'owes', from: 'B', to: 'A', amount: toPaise(netAOwed) }
-    : { kind: 'owes', from: 'A', to: 'B', amount: toPaise(-netAOwed) };
+  for (const p of payments) {
+    // The partner paying me reduces what they owe; me paying them reduces what I owe.
+    owedToMe += p.from === couple.partner ? -p.amount : p.amount;
+  }
+  if (owedToMe === 0) return { kind: 'settled' };
+  return owedToMe > 0
+    ? {
+        kind: 'owes',
+        from: couple.partner,
+        to: couple.me,
+        amount: toPaise(owedToMe),
+      }
+    : {
+        kind: 'owes',
+        from: couple.me,
+        to: couple.partner,
+        amount: toPaise(-owedToMe),
+      };
 }
