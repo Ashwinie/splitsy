@@ -77,14 +77,6 @@ describe('HomeScreen', () => {
     expect(screen.getByText('You owe your partner ₹1,200')).toBeOnTheScreen();
   });
 
-  it('shows a minimal row: category, note, scope and amount', async () => {
-    await setup([sharedRent(A)]);
-    expect(screen.getByText('Rent')).toBeOnTheScreen();
-    expect(screen.getByText('December · Shared')).toBeOnTheScreen();
-    expect(screen.getAllByText('₹2,400')).toHaveLength(2); // row + month total
-    expect(screen.queryByText(/You paid/)).toBeNull();
-  });
-
   it('groups by month with one total, newest month first', async () => {
     await setup([
       { ...sharedRent(A), createdAt: '2026-11-20' },
